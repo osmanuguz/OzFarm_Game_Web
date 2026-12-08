@@ -53,6 +53,7 @@ import {
 } from "./game/state";
 import ShopModal from "./components/ShopModal";
 import QuestsModal from "./components/QuestsModal";
+import MarketBoardModal from "./components/MarketBoardModal";
 import DaySummaryModal from "./components/DaySummaryModal";
 import NpcDialogueModal from "./components/NpcDialogueModal";
 import FishingModal from "./components/FishingModal";
@@ -199,6 +200,7 @@ export default function App() {
   const [hasSave, setHasSave] = useState(() => hasSavedGame());
   const [shopOpen, setShopOpen] = useState(false);
   const [questsOpen, setQuestsOpen] = useState(false);
+  const [marketBoardOpen, setMarketBoardOpen] = useState(false);
   const [fishingOpen, setFishingOpen] = useState(false);
   const [craftingOpen, setCraftingOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
@@ -2458,6 +2460,9 @@ export default function App() {
             📜 Görevler ({gameState.completedQuests.length}/{QUESTS.length})
             {activeNeighborReqCount > 0 ? ` • ❗${activeNeighborReqCount}` : ""}
           </button>
+          <button type="button" onClick={() => setMarketBoardOpen(true)} className="farm-btn">
+            📊 Borsa & Sipariş
+          </button>
           {gameState.upgrades?.at && gameState.currentZone !== "house" && (
             <button
               type="button"
@@ -2669,6 +2674,42 @@ export default function App() {
           state={gameState}
           onClose={() => setQuestsOpen(false)}
           onFulfillBoardOrder={handleFulfillBoardOrder}
+        />
+      )}
+
+      {marketBoardOpen && (
+        <MarketBoardModal
+          state={gameState}
+          onClose={() => setMarketBoardOpen(false)}
+          onSellMarketItem={(item) => {
+            setGameState((prev) => {
+              const cur = Number(prev.inventory?.[item.id]) || 0;
+              if (cur < 1) return prev;
+              const nextInv = { ...prev.inventory, [item.id]: cur - 1 };
+              if (nextInv[item.id] <= 0) delete nextInv[item.id];
+              return {
+                ...prev,
+                money: (prev.money || 0) + item.livePrice,
+                inventory: nextInv,
+              };
+            });
+            showToast(`📈 ${item.icon} ${item.name} borsada +${item.livePrice} 🪙 fiyata satıldı!`);
+          }}
+          onDeliverOrder={(ord) => {
+            setGameState((prev) => {
+              const cur = Number(prev.inventory?.[ord.itemId]) || 0;
+              if (cur < ord.qty) return prev;
+              const nextInv = { ...prev.inventory, [ord.itemId]: cur - ord.qty };
+              if (nextInv[ord.itemId] <= 0) delete nextInv[ord.itemId];
+              return {
+                ...prev,
+                money: (prev.money || 0) + ord.rewardGold,
+                xp: (prev.xp || 0) + ord.rewardXp,
+                inventory: nextInv,
+              };
+            });
+            showToast(`🚚 ${ord.villager} siparişi teslim edildi: +${ord.rewardGold} 🪙, +${ord.rewardXp} XP!`);
+          }}
         />
       )}
 

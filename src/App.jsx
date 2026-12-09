@@ -194,6 +194,7 @@ export default function App() {
   const cameraRef = useRef({ camX: 0, camY: 0 });
   const keysRef = useRef({});
   const walkTargetRef = useRef(null);
+  const interactAtRef = useRef(null);
   const particlesRef = useRef([]);
 
   const [showStartScreen, setShowStartScreen] = useState(true);
@@ -460,28 +461,69 @@ export default function App() {
         return;
       }
 
-      // 0. Aktif vadide yakında köylü/komşu NPC varsa konuşma penceresini aç
-      for (const npc of st.npcs || []) {
-        const def = NPC_DEFS.find((d) => d.id === npc.id);
-        if (!def || (def.zone || "farm") !== zoneId) continue;
-        const dist = Math.hypot(npc.x - st.player.x, npc.y - st.player.y);
-        if (dist < TILE_SIZE * 1.65) {
-          setNpcJustFulfilled(false);
-          setActiveNpcId(npc.id);
-          if (!npc.talkedToday) {
-            sfx.heart();
-            const nextNpcs = st.npcs.map((n) =>
-              n.id === npc.id
-                ? { ...n, talkedToday: true, friendship: Math.min(5, (n.friendship || 0) + 1) }
-                : n
-            );
-            const draft = { ...st, npcs: nextNpcs };
-            grantXp(draft, 5, npc.x, npc.y);
-            addParticle(npc.x, npc.y - 24, "💬 +5 XP", "#fff8b8");
-            setGameState(draft);
-            saveGameState(draft);
+      // 0. Yakında köylü/komşu NPC kontrolü:
+      // Sandık, ev, kapı, tezgâh, yatak, ocak, tarla gibi dünya nesneleri HER ZAMAN NPC'den önceliklidir!
+      const WORLD_PRIORITY_TYPES = new Set([
+        "house_door",
+        "house",
+        "greenhouse_door",
+        "greenhouse_wall",
+        "shipping_bin",
+        "chest",
+        "box",
+        "shop",
+        "forest_shop",
+        "beach_shop",
+        "mountain_shop",
+        "bed",
+        "stove",
+        "tv",
+        "fountain",
+        "hotspring",
+        "well",
+        "mine_door",
+        "gate_farm_from_house",
+        "gate_farm_from_greenhouse",
+        "gate_farm_from_beach",
+        "gate_farm_from_mountain",
+        "gate_mountain",
+        "gate_beach",
+        "gate_forest",
+        "soil",
+      ]);
+      const isTargetWorldObject =
+        targetTileEarly &&
+        (WORLD_PRIORITY_TYPES.has(targetTileEarly.type) ||
+          Boolean(targetTileEarly.crop) ||
+          Boolean(targetTileEarly.object) ||
+          String(targetTileEarly.type || "").includes("chest") ||
+          String(targetTileEarly.type || "").includes("bin") ||
+          String(targetTileEarly.type || "").includes("door") ||
+          String(targetTileEarly.type || "").includes("shop"));
+
+      if (!customTile && !isTargetWorldObject) {
+        for (const npc of st.npcs || []) {
+          const def = NPC_DEFS.find((d) => d.id === npc.id);
+          if (!def || (def.zone || "farm") !== zoneId) continue;
+          const dist = Math.hypot(npc.x - st.player.x, npc.y - st.player.y);
+          if (dist < TILE_SIZE * 1.4) {
+            setNpcJustFulfilled(false);
+            setActiveNpcId(npc.id);
+            if (!npc.talkedToday) {
+              sfx.heart();
+              const nextNpcs = st.npcs.map((n) =>
+                n.id === npc.id
+                  ? { ...n, talkedToday: true, friendship: Math.min(5, (n.friendship || 0) + 1) }
+                  : n
+              );
+              const draft = { ...st, npcs: nextNpcs };
+              grantXp(draft, 5, npc.x, npc.y);
+              addParticle(npc.x, npc.y - 24, "💬 +5 XP", "#fff8b8");
+              setGameState(draft);
+              saveGameState(draft);
+            }
+            return;
           }
-          return;
         }
       }
 
@@ -1233,6 +1275,7 @@ export default function App() {
     },
     [addParticle, checkQuestsOnState, getTargetTile, grantXp, handleBuyParcel, handleSleep, petDog, showToast, travelToZone]
   );
+  interactAtRef.current = interactAt;
 
   // Klavye kontrolleri
   useEffect(() => {
@@ -1338,8 +1381,15 @@ export default function App() {
             const tx = walkTargetRef.current.x - st.player.x;
             const ty = walkTargetRef.current.y - st.player.y;
             const dTarget = Math.hypot(tx, ty);
-            if (dTarget < 10) {
+            const hasAction = Boolean(walkTargetRef.current.actionTile);
+            const stopDist = hasAction ? TILE_SIZE * 1.45 : 10;
+            if (dTarget < stopDist) {
+              const pendingTile = walkTargetRef.current.actionTile || null;
               walkTargetRef.current = null;
+              if (pendingTile && interactAtRef.current) {
+                // Tablette dokunulan yere ulaşınca İşlem tuşuna gerek kalmadan otomatik işlem yap!
+                interactAtRef.current(pendingTile);
+              }
             } else {
               dx = tx / dTarget;
               dy = ty / dTarget;
@@ -1538,39 +1588,60 @@ export default function App() {
     const wx = e.clientX - rect.left + cameraRef.current.camX;
     const wy = e.clientY - rect.top + cameraRef.current.camY;
 
-    // Doğrudan aktif vadideki bir köylüye tıklandıysa ve yakınsa konuş
-    const curZone = stateRef.current.currentZone || "farm";
-    for (const npc of stateRef.current.npcs || []) {
-      const def = NPC_DEFS.find((d) => d.id === npc.id);
-      if (!def || (def.zone || "farm") !== curZone) continue;
-      if (Math.hypot(wx - npc.x, wy - npc.y) < 30) {
-        if (Math.hypot(npc.x - stateRef.current.player.x, npc.y - stateRef.current.player.y) < TILE_SIZE * 2.5) {
-          setNpcJustFulfilled(false);
-          setActiveNpcId(npc.id);
-        } else {
-          showToast("Konuşmak için komşunun yanına biraz daha yaklaş!");
-        }
-        return;
-      }
-    }
-    // Doğrudan Karabaş'a tıklandıysa ve yakınsa sev
-    if (
-      stateRef.current.pet &&
-      Math.hypot(wx - stateRef.current.pet.x, wy - stateRef.current.pet.y) < 28 &&
-      Math.hypot(
-        stateRef.current.pet.x - stateRef.current.player.x,
-        stateRef.current.pet.y - stateRef.current.player.y
-      ) <
-        TILE_SIZE * 2.6
-    ) {
-      petDog();
-      return;
-    }
-
     const c = Math.floor(wx / TILE_SIZE);
     const r = Math.floor(wy / TILE_SIZE);
     const pCol = Math.floor(stateRef.current.player.x / TILE_SIZE);
     const pRow = Math.floor(stateRef.current.player.y / TILE_SIZE);
+
+    // Önce dokunulan karede ev, kapı, sandık, tezgâh, yatak, ocak gibi bina/nesne var mı kontrol et
+    const activeTilesTap = getActiveTiles(stateRef.current);
+    const tappedTile =
+      r >= 0 && r < MAP_ROWS && c >= 0 && c < MAP_COLS ? activeTilesTap[r][c] : null;
+    const tappedIsStructure =
+      tappedTile &&
+      (tappedTile.type === "house_door" ||
+        tappedTile.type === "house" ||
+        tappedTile.type === "greenhouse_door" ||
+        tappedTile.type === "shipping_bin" ||
+        tappedTile.type === "chest" ||
+        tappedTile.type === "bed" ||
+        tappedTile.type === "stove" ||
+        tappedTile.type === "tv" ||
+        String(tappedTile.type || "").includes("shop") ||
+        String(tappedTile.type || "").includes("bin") ||
+        String(tappedTile.type || "").includes("chest") ||
+        String(tappedTile.type || "").includes("door"));
+
+    // Yalnızca bina/sandık dışına ve doğrudan köylünün üstüne dokunulduysa NPC konuşması aç
+    const curZone = stateRef.current.currentZone || "farm";
+    if (!tappedIsStructure) {
+      for (const npc of stateRef.current.npcs || []) {
+        const def = NPC_DEFS.find((d) => d.id === npc.id);
+        if (!def || (def.zone || "farm") !== curZone) continue;
+        if (Math.hypot(wx - npc.x, wy - npc.y) < 22) {
+          if (Math.hypot(npc.x - stateRef.current.player.x, npc.y - stateRef.current.player.y) < TILE_SIZE * 2.5) {
+            setNpcJustFulfilled(false);
+            setActiveNpcId(npc.id);
+          } else {
+            showToast("Konuşmak için komşunun yanına biraz daha yaklaş!");
+          }
+          return;
+        }
+      }
+      // Doğrudan Karabaş'a tıklandıysa ve yakınsa sev
+      if (
+        stateRef.current.pet &&
+        Math.hypot(wx - stateRef.current.pet.x, wy - stateRef.current.pet.y) < 24 &&
+        Math.hypot(
+          stateRef.current.pet.x - stateRef.current.player.x,
+          stateRef.current.pet.y - stateRef.current.player.y
+        ) <
+          TILE_SIZE * 2.6
+      ) {
+        petDog();
+        return;
+      }
+    }
 
     // Oyuncunun yüzünü doğrudan dokunduğu kareye çevir (tablette yanlış kareyi çapalamayı/sulamayı önler!)
     const dcx = c - pCol;
@@ -1584,8 +1655,12 @@ export default function App() {
       walkTargetRef.current = null;
       interactAt({ c, r });
     } else {
-      // Tablet & PC konforu: uzak bir yere dokunulursa/tıklanırsa karakter oraya yürür!
-      walkTargetRef.current = { x: c * TILE_SIZE + TILE_SIZE / 2, y: r * TILE_SIZE + TILE_SIZE / 2 };
+      // Tablet & PC konforu: uzak bir kareye dokunulursa karakter oraya yürür ve varınca otomatik işlem yapar!
+      walkTargetRef.current = {
+        x: c * TILE_SIZE + TILE_SIZE / 2,
+        y: r * TILE_SIZE + TILE_SIZE / 2,
+        actionTile: { c, r },
+      };
     }
   }
 
